@@ -4412,6 +4412,11 @@
       );
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
+        // A refusal the server words for the person (no chat session) shows as is.
+        if (errBody.error === 'manual_edit_apply_unavailable' && errBody.message) {
+          showToast(errBody.message, 8000);
+          return;
+        }
         throw new Error(errBody.error || ('HTTP ' + res.status));
       }
       const result = await res.json();
@@ -5319,7 +5324,7 @@
   }
 
   function isFrameworkComponentPreviewMode(mode) {
-    return mode === 'svelte-component';
+    return mode === 'svelte-component' || mode === 'vue-component';
   }
 
   function parseOriginalMarkupElement(originalMarkup) {
@@ -5733,6 +5738,27 @@
   }
 
   function buildSveltePropValuesFromLiveElement(liveEl, manifest) {
+    if (manifest?.previewMode === 'vue-component') {
+      const instance = liveEl?.__vueParentComponent;
+      if (!instance) throw new Error('Vue preview could not find the selected component instance.');
+      const values = {};
+      for (const entry of manifest.propContract || []) {
+        const name = entry.expr;
+        const own = (object) => object && Object.prototype.hasOwnProperty.call(object, name);
+        const value = own(instance.setupState) ? instance.setupState[name]
+          : own(instance.data) ? instance.data[name]
+          : own(instance.props) ? instance.props[name] : instance.ctx?.[name];
+        if (value !== null && typeof value === 'object' &&
+            (entry.kind === 'vue-handler' || entry.kind === 'vue-callable-mixed')) {
+          throw new Error('Complex Vue event bindings require the ordinary preview.');
+        }
+        if (typeof value === 'function' && entry.kind === 'vue-callable-mixed') {
+          throw new Error('Vue preview cannot snapshot a function used for both rendering and events.');
+        }
+        values[entry.prop] = typeof value === 'function' && entry.kind === 'vue-handler' ? () => {} : value;
+      }
+      return values;
+    }
     const contract = manifest?.propContract || [];
     const values = {};
     if (!liveEl || contract.length === 0) return values;
@@ -5919,6 +5945,12 @@
   async function mountSvelteComponentVariant(variantNum) {
     if (!svelteComponentSession || !variantNum) return false;
     const { manifest, mountTargetEl, sessionId } = svelteComponentSession;
+    // A manifest replay replaces the mounted root, including Tune's inline
+    // properties. Keep edits only when remounting the same variant; switching
+    // variants still starts from that variant's defaults.
+    const retainedParams = svelteComponentSession.mountedVariant === variantNum
+      ? { ...paramsCurrentValues }
+      : (svelteComponentSession.mountedVariant === 0 ? keptParamValuesForVisibleVariant() : null);
     // Resolved before the first await so the failure report can name the module
     // the browser could not reach, whichever step threw.
     const extension = manifest.componentExtension || 'svelte';
@@ -5951,6 +5983,7 @@
         target: mountTargetEl,
         props: { ...svelteComponentSession.propValues },
         intro: false,
+        appContext: svelteComponentSession.vueAppContext,
       });
       svelteComponentSession.mountedVariant = variantNum;
       svelteComponentSession.runtime = runtime;
@@ -5963,6 +5996,7 @@
         }
         svelteComponentSession.swapAnchor = null;
         selectedElement = nextAnchor;
+        if (retainedParams) applySavedParamValues(nextAnchor, parseVariantParams(nextAnchor), retainedParams);
       } else {
         requestAnimationFrame(() => {
           if (svelteComponentSession?.sessionId !== sessionId) return;
@@ -5973,6 +6007,7 @@
           }
           svelteComponentSession.swapAnchor = null;
           selectedElement = settledAnchor;
+          if (retainedParams) applySavedParamValues(settledAnchor, parseVariantParams(settledAnchor), retainedParams);
         });
       }
       // Render truth, not publish truth: this is the only point in the whole
@@ -6142,6 +6177,9 @@
         return;
       }
 
+      const insertMode = isSvelteInsertManifest(manifest);
+      const detachedOriginal = insertMode ? null : liveEl;
+      const propValues = buildSveltePropValuesFromLiveElement(detachedOriginal, manifest);
       const wrapper = document.createElement('div');
       wrapper.dataset.impeccableVariants = sessionId;
       wrapper.dataset.impeccableVariantCount = String(manifest.count || expectedVariants || 1);
@@ -6153,8 +6191,6 @@
       mountTarget.style.display = 'contents';
       wrapper.appendChild(mountTarget);
 
-      const insertMode = isSvelteInsertManifest(manifest);
-      const detachedOriginal = insertMode ? null : liveEl;
       if (insertMode) {
         removeInsertPlaceholderDom();
         if (manifest.position === 'before') liveEl.parentElement.insertBefore(wrapper, liveEl);
@@ -6170,10 +6206,11 @@
         wrapperEl: wrapper,
         mountTargetEl: mountTarget,
         detachedOriginal,
+        vueAppContext: manifest.previewMode === 'vue-component' ? detachedOriginal?.__vueParentComponent?.appContext : null,
         mountedInstance: null,
         mountedVariant: 0,
         runtime: null,
-        propValues: buildSveltePropValuesFromLiveElement(detachedOriginal, manifest),
+        propValues,
         paramsByVariant,
       };
       if (pendingSvelteComponentRetryObserver) {
@@ -7859,7 +7896,7 @@
             saveInteractionPrefs();
             updateGlobalBarState();
             showToast('Click anything on the page to restyle it.', 8000);
-          } else if (!hasProjectContext && !liveBarHiddenByHelper && takeContextNotice()) showToast(`No PRODUCT.md found. Variants will be brand-agnostic. Run ${IMPECCABLE_COMMAND} init to generate one.`, 7000);
+          } else if (!hasProjectContext && !liveBarHiddenByHelper && takeContextNotice()) showToast(`No PRODUCT.md yet, so variants follow this page's own styles. ${IMPECCABLE_COMMAND} init can add one later if you like.`, 7000);
           console.log('[impeccable] Live mode connected.');
           syncAgentPollingUi(!!msg.agentPolling);
           startAgentStatusPoll();
@@ -8062,7 +8099,7 @@
   function handleServerLost() {
     const recoveryState = currentSessionId ? state : 'IDLE';
     if (state === 'GENERATING' || state === 'CYCLING' || state === 'SAVING') {
-      showToast('Live server connection lost. Your session is saved; reopen this page or restart `impeccable live-poll` to continue.', 6000);
+      showToast('Live server connection lost. Your session is saved; reopen this page or ask your agent to resume live mode.', 6000);
     }
     hideBar();
     hideHighlight();
@@ -10041,6 +10078,7 @@ void main() {
       pageUrl: location.pathname,
       paramValues: { ...paramsCurrentValues },
       parameterState: parameterGenerationState,
+      generationPhase,
       origin: sessionOrigin || undefined,
       insertPlaceholder: insertPlaceholderSnapshot || undefined,
       pickedAnchor: pickedAnchorSnapshot || undefined,
@@ -10674,7 +10712,7 @@ void main() {
   const STEER_AWAIT_TIMEOUT_MS = 120000;
   const AGENT_STATUS_POLL_MS = 5000;
   const AGENT_DISCONNECTED_MARK = 'oklch(62% 0 0 / 0.78)';
-  const AGENT_DISCONNECTED_TIP = 'Agent disconnected - run impeccable live-poll to connect';
+  const AGENT_DISCONNECTED_TIP = 'Agent disconnected - ask your agent to resume live mode';
   // The indicator tracks whether a poll is parked, which is what decides if
   // steering can reach the agent right now. That goes quiet two ways, and they
   // need different copy: nobody is polling at all, or the agent took the work
@@ -11245,9 +11283,9 @@ void main() {
     clearSteerAwaitTimer();
     steerAwaitTimer = setTimeout(() => {
       if (!steerLocked || steerRequestId !== id) return;
-      // The steer stays queued on the server until steer_done, so refilling the input would invite a duplicate.
+      // The steer stays queued on the server until the agent replies, so refilling the input would invite a duplicate.
       steerTimedOutIds.add(id);
-      unlockSteerChat({ error: steerTimeoutMessage() });
+      settleSteer(id, 'timed_out', { message: steerTimeoutMessage() });
     }, STEER_AWAIT_TIMEOUT_MS);
   }
 
@@ -11262,7 +11300,7 @@ void main() {
       return head + 'The agent is still busy with the current generation. Your message is queued and the agent picks it up once the variants land.';
     }
     if (!agentPollingConnected) {
-      return head + 'No agent is polling right now. Your message is queued: run impeccable live-poll and the agent picks it up.';
+      return head + 'No agent is polling right now. Your message is queued: ask your agent to resume live mode and it picks it up.';
     }
     return head + 'The agent picked it up but never replied with steer_done. Check the agent session for a stalled or failed steer.';
   }
@@ -11298,9 +11336,8 @@ void main() {
   function unlockSteerChat(opts) {
     clearSteerAwaitTimer();
     const restoreMessage = typeof opts?.restoreMessage === 'string' ? opts.restoreMessage : '';
-    const keepExpanded = Boolean(opts?.error && restoreMessage);
+    const keepExpanded = Boolean(restoreMessage);
     steerLocked = false;
-    const completedId = steerRequestId;
     steerRequestId = null;
     if (!pageChatEl) return;
     pageChatEl.dataset.processing = 'false';
@@ -11341,14 +11378,6 @@ void main() {
     syncGlobalBarExpandedLabels();
     syncPageChatChrome();
     syncPageChatFocusRing();
-    if (opts?.error) showToast(String(opts.error), 5000);
-    else if (opts?.message) showToast(String(opts.message), 4000);
-    if (completedId) {
-      sendSteerCheckpoint(completedId, opts?.error ? 'steer_error' : 'steer_done', {
-        message: opts?.message || opts?.error || '',
-        file: opts?.file || '',
-      });
-    }
     if (keepExpanded && touchPrimary()) preparePageChatInputForTyping();
     else if (keepExpanded) focusPageChatInput('steer-error-restore');
     else syncPageChatFocus('steer-unlock');
@@ -11361,14 +11390,14 @@ void main() {
   function isEmbeddedPreviewBrowser() {
     const ua = navigator.userAgent || '';
     if (/Electron/i.test(ua)) return true;
-    if (/Cursor/i.test(ua)) return true;
+    if (/Cursor|Grok\s*Build/i.test(ua)) return true;
     try {
       return !!(window.cursor || window.__CURSOR__ || window.__GLASS_BROWSER__);
     } catch { return false; }
   }
 
   function steerVoiceUnavailableMessage() {
-    return 'Voice input works in Chrome or Safari. Cursor\'s preview browser cannot reach speech services.';
+    return 'Voice input works in Chrome or Safari. Grok Build\'s preview browser cannot reach speech services.';
   }
 
   function steerVoiceErrorMessage(code) {
@@ -11588,7 +11617,7 @@ void main() {
       pageUrl: location.href,
     }).then((res) => {
       if (!res) {
-        unlockSteerChat({ error: 'Could not reach live server', restoreMessage: text });
+        settleSteer(id, 'error', { message: 'Could not reach live server', restoreMessage: text });
         return;
       }
       if (steerInputWasFocused) sendSteerCheckpoint(id, 'steer_input_focused', { focused: true });
@@ -11596,26 +11625,35 @@ void main() {
     });
   }
 
+  /**
+   * Ends one steer by id. outcome is 'done', 'error', or 'timed_out' (the bar
+   * stopped waiting; the steer stays queued and its real outcome follows).
+   * Only the steer that still holds the bar releases it, so a late reply never
+   * disturbs a newer steer.
+   */
+  function settleSteer(id, outcome, { message = '', file = '', toast = message, restoreMessage = '' } = {}) {
+    sendSteerCheckpoint(id, 'steer_' + outcome, { message, file });
+    if (steerRequestId === id) unlockSteerChat({ restoreMessage });
+    if (toast) showToast(toast, outcome === 'done' ? 4000 : 5000);
+  }
+
   function maybeCompleteSteer(msg) {
-    if (msg.type === 'steer_done' && steerTimedOutIds.delete(msg.id)) {
-      showToast(msg.message || 'Queued steer applied', 4000);
+    if (msg.type !== 'steer_done' && msg.type !== 'error') return false;
+    const outcome = msg.type === 'steer_done' ? 'done' : 'error';
+    const message = msg.message || (outcome === 'error' ? 'Steer failed' : '');
+    if (steerTimedOutIds.delete(msg.id)) {
+      const toast = outcome === 'done' ? message || 'Queued steer applied' : 'Queued steer failed' + (msg.message ? ': ' + msg.message : '');
+      settleSteer(msg.id, outcome, { message, file: msg.file, toast });
       return true;
     }
     if (!steerRequestId || msg.id !== steerRequestId) return false;
-    if (msg.type === 'steer_done') {
-      unlockSteerChat({ message: msg.message, file: msg.file });
-      if (msg.file && /\.svelte(?:$|\?)/.test(String(msg.file))) {
-        setTimeout(() => {
-          if (!steerLocked) showToast('Steer applied. Reload if the page has not refreshed yet.', 5000);
-        }, 4500);
-      }
-      return true;
+    settleSteer(msg.id, outcome, { message, file: msg.file, restoreMessage: outcome === 'error' ? steerPendingMessage : '' });
+    if (outcome === 'done' && msg.file && /\.svelte(?:$|\?)/.test(String(msg.file))) {
+      setTimeout(() => {
+        if (!steerLocked) showToast('Steer applied. Reload if the page has not refreshed yet.', 5000);
+      }, 4500);
     }
-    if (msg.type === 'error') {
-      unlockSteerChat({ error: msg.message || 'Steer failed', restoreMessage: steerPendingMessage });
-      return true;
-    }
-    return false;
+    return true;
   }
 
   function expandPageChat(opts) {
@@ -11842,8 +11880,8 @@ void main() {
   // Impeccable mark - same paths as site/components/Header.astro + favicon.svg.
   function brandMarkSvg(color = C.brand, size = 18) {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${color}" aria-hidden="true">
-      <path d="M5 2.5 L13.5 2.5 L5.5 21.5 L5 21.5 Q2.5 21.5 2.5 19 L2.5 5 Q2.5 2.5 5 2.5 Z"/>
-      <path d="M16.5 2.5 L19 2.5 Q21.5 2.5 21.5 5 L21.5 19 Q21.5 21.5 19 21.5 L8.5 21.5 Z"/>
+      <path d="M5.621 2.5H13.357L6.164 21.5H5.621Q2.5 21.5 2.5 18.379V5.621Q2.5 2.5 5.621 2.5Z"/>
+      <path d="M16.343 2.5H18.379Q21.5 2.5 21.5 5.621V18.379Q21.5 21.5 18.379 21.5H9.15Z"/>
     </svg>`;
   }
 
