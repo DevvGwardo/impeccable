@@ -1,7 +1,7 @@
 ---
 name: impeccable
 description: Frontend UI design, critique, audit, polish. "Use when the user wants to design, redesign, shape, critique, audit, polish, simplify, harden, animate, or otherwise improve a frontend interface: websites, landing pages, dashboards, product UI, components, forms, settings, onboarding, empty states, and native iOS or Android screens. Handles UX review, hierarchy, layout, typography, color, motion, UX copy, accessibility, responsive behavior, edge cases, and capturing or documenting design systems (DESIGN.md, tokens). Also for making bland UI bolder, loud UI quieter, or ambitious visual effects. Not for backend-only or non-UI tasks."
-version: 4.13.16
+version: 4.13.22
 license: Apache 2.0
 author: Paul Bakaus (pbakaus/impeccable), Hermes packaging by DevvGwardo
 metadata:
@@ -14,6 +14,7 @@ This skill gives you the tools and permission to make design that earns the name
 
 Core principles:
 - Finish the job. No hedging, no shortcuts: the deliverable is complete, except assets the user must provide.
+- **Looks before code.** On `USAGE_QUESTION_FIRST`, only sharing is optional. Ask verbatim, wait, save the user's Yes or No and rerun. When a new or replacement visual world rolls directions, the user picks one on the decision page (`serve-question --start`; Loop when LOOP_ROUND applies) before any site implementation code. Never offer them in chat or a question tool first, and a code-first build path does not skip the pick.
 - Scale ambition to the surface's mode (see Modes). Persuade and Experience get full commitment: bold, distinct work with a point of view. On Operate and Read, ambition shows as precision and restraint, and patterns the visitor already knows earn their place.
 - Verify rendered pages at shipped sizes: use MCP `browser_*` (`align`/`view`/`styles`/`console`/`network`) when present, else `.hermes/skills/impeccable/scripts/impeccable shot <page>`; batch fixes.
 - **The brief wins.** Honor pinned aesthetics, eras, materials, fonts, and palettes even when they conflict with a saturated-pattern warning. Redirecting a clear brief toward your taste is failure.
@@ -23,7 +24,7 @@ Core principles:
 
 > **On Hermes:** `<skill-base-dir>` is the `skill_dir` field that `skill_view(name='impeccable')` returns. Use that absolute path for every `scripts/impeccable` command, and invoke it through `sh` (`sh <skill_dir>/scripts/impeccable context`) because Hermes hub installs drop the launcher's executable bit; the `.hermes/skills/impeccable/scripts` fallback below only holds for a project-local install. Open reference files with `skill_view(name='impeccable', file_path='reference/<name>.md')`. Hermes has no edit-hook surface, so the `hooks` command cannot auto-run the detector after edits.
 
-1. Run `<skill-base-dir>/scripts/impeccable context` once per session, keeping cwd at the user's project, where `<skill-base-dir>` is the skill folder, not a plugin root (on Windows without `sh`, call `.hermes/skills/impeccable/scripts/impeccable.cmd`). That base directory resolves every `.hermes/skills/impeccable/scripts/impeccable <verb>` command in this skill and its references, and `.hermes/skills/impeccable/scripts` is the fallback only when the runtime reports no base directory. Pass `--target <path>` for a named source file or route. Follow its directives, read any needed map sections, and do not rerun it.
+1. Run `<skill-base-dir>/scripts/impeccable context` once per session, keeping cwd at the user's project, where `<skill-base-dir>` is the skill folder, not a plugin root (on Windows without `sh`, call `.hermes/skills/impeccable/scripts/impeccable.cmd`). That base directory resolves every `.hermes/skills/impeccable/scripts/impeccable <verb>` command in this skill and its references, and `.hermes/skills/impeccable/scripts` is the fallback only when the runtime reports no base directory. Pass `--target <path>` for a named source file or route. Follow its directives, read any needed map sections, and do not rerun it. On `UPDATE_REQUIRED_FOR_WORLD_BUILDER` for new design work, send only its message; stop.
 2. Load the request's playbook: its Commands-table reference for an explicit/implied sub-command (ask once if two fit), or `reference/new-work.md` for a new surface, replacement visual world, or build from an approved comp. Load split parts together: `reference/new-work-world.md` for a new or replacement world, `reference/new-work-comp.md` for an approved comp or comp-led build path, and `reference/critique-rubric.md` for an inline or native critique (a delegated Assessment A gets the rubric path instead). Inspect the target files first.
 3. Read `reference/craft-floor.md` immediately before any UI edit, including small refinements; skip it for planning-only work.
 
